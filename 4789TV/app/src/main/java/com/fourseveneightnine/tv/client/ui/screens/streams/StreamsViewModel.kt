@@ -242,10 +242,14 @@ internal class StreamsViewModel(
                 val initialPeek = if (localFile) null else services.meta.peek(type, metadataID)
                 val initialIds = if (localFile || saved != null) emptyList()
                     else StreamIds.candidates(type, id, initialPeek, season, episode)
+                val peekReady = initialPeek != null && initialPeek.title.isNotBlank() &&
+                    (type != "series" || initialPeek.videos.isNotEmpty())
                 var preview: Meta? = initialPeek
-                val meta = if (localFile) null else kotlinx.coroutines.coroutineScope {
-                    if (initialIds.isNotEmpty()) launch { services.search.prewarm(type, initialIds) }
-                    withTimeoutOrNull(3_000L) {
+                val meta = if (localFile) null else if (peekReady && !retrying) {
+                    initialPeek
+                } else {
+                    if (initialIds.isNotEmpty()) scope.launch { services.search.prewarm(type, initialIds) }
+                    withTimeoutOrNull(1_500L) {
                         services.meta.meta(type, metadataID) { preview = it }
                     } ?: preview ?: services.meta.peek(type, metadataID)
                 }

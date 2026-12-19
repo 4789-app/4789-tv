@@ -587,11 +587,15 @@ internal class DefaultPlayFlow(
         val lookupId = request.id.substringAfter("::")
         val initialMeta = services.meta.peek(request.type, lookupId)
         val initialIds = StreamIds.candidates(request.type, request.id, initialMeta, request.season, request.episode)
-        // Start add-on stream requests immediately while metadata settles so Play does not sit idle.
-        val metadata = coroutineScope {
-            if (initialIds.isNotEmpty()) launch { services.search.prewarm(request.type, initialIds) }
+        val metaReady = initialMeta != null && initialMeta.title.isNotBlank() &&
+            (request.type != "series" || initialMeta.videos.isNotEmpty())
+        // Fire add-on requests in the background without blocking Play on the slowest add-on.
+        val metadata = if (metaReady && !retrying) {
+            initialMeta
+        } else {
+            if (initialIds.isNotEmpty()) client.scope.launch { services.search.prewarm(request.type, initialIds) }
             var preview: Meta? = initialMeta
-            withTimeoutOrNull(3_000L) {
+            withTimeoutOrNull(1_500L) {
                 services.meta.meta(request.type, lookupId) { preview = it }
             } ?: preview ?: services.meta.peek(request.type, lookupId)
         }
