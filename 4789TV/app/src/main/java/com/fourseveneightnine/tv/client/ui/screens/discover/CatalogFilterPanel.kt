@@ -188,7 +188,9 @@ internal fun rememberCatalogBrowse(
                 if (previous.keys.all(keys::contains)) previous else previous.filterKeys(keys::contains)
             }
             enriched = remaining
-            val missing = withContext(Dispatchers.Default) { cards.filter { it.metadataLookupAllowed && it.key !in remaining } }
+            val missing = withContext(Dispatchers.Default) {
+                cards.filter { it.metadataLookupAllowed && it.key !in remaining }.take(200)
+            }
             pending = missing.size
             for (batch in missing.chunked(4)) {
                 val previousBatch = enriched

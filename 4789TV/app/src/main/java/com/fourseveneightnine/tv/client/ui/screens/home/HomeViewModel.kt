@@ -47,6 +47,7 @@ import kotlinx.coroutines.sync.withLock
  * One browse card. Immutable and flat on purpose: the hero reads six fields off whatever card the
  * ring sits on, and a row of forty of these is compared on every recomposition.
  */
+@Immutable
 internal data class HomeCard(
     val id: String,
     val type: String,

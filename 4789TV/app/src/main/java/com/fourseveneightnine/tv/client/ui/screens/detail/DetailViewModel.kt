@@ -244,8 +244,24 @@ internal class DetailViewModel(
                 showMeta(visible, awaitingEpisodes = type == "series" && visible.videos.isEmpty(), retainCast = true)
             }
             knownTmdbID?.let { services.meta.peekTmdbPreview(type, it) }?.let(::showPreview)
+            val resolvedId = lookupID ?: id
+            var ratingsLaunchedFor: String? = null
+            fun launchRatings(imdb: String, isShow: Boolean) {
+                if (ratingsLaunchedFor == imdb) return
+                ratingsLaunchedFor = imdb
+                launch {
+                    val scores = try { services.ratings.ratings(imdb, isShow) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { Ratings.NONE }
+                    _state.value = _state.value.copy(ratings = scores)
+                }
+            }
+            if (resolvedId.startsWith("tt")) launchRatings(resolvedId, type == "series")
             val meta = try {
-                services.meta.meta(type, lookupID ?: id, knownTmdbID, onBase = ::showPreview)
+                services.meta.meta(type, resolvedId, knownTmdbID, onBase = { base ->
+                    base.imdbID?.takeIf { it.startsWith("tt") }?.let { launchRatings(it, base.type == "series") }
+                    showPreview(base)
+                })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) { null }
@@ -258,10 +274,7 @@ internal class DetailViewModel(
             showMeta(complete)
             // The chips fill in where they sit, with no movement (§9.8 Partial).
             val imdb = complete.imdbID ?: return@launch
-            val scores = try { services.ratings.ratings(imdb, complete.type == "series") }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { Ratings.NONE }
-            _state.value = _state.value.copy(ratings = scores)
+            launchRatings(imdb, complete.type == "series")
         }
     }
 

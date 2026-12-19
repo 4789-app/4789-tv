@@ -65,6 +65,12 @@ public interface CollectionDao {
     @Query("SELECT * FROM collection_item ORDER BY collection_id ASC, sort_index ASC")
     public fun observeAllItems(): Flow<List<CollectionItemEntity>>
 
+    @Query("""SELECT item.* FROM collection_item AS item
+        JOIN collection AS folder ON folder.id = item.collection_id
+        WHERE folder.kind = 'system' AND folder.source_ref IN (:refs)
+        ORDER BY item.collection_id ASC, item.sort_index ASC""")
+    public fun observeItemsForSystemRefs(refs: List<String>): Flow<List<CollectionItemEntity>>
+
     @Query("SELECT * FROM collection WHERE id = :id")
     public fun observeCollection(id: Long): Flow<CollectionEntity?>
 

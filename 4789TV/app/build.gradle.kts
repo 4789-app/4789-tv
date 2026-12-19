@@ -49,8 +49,8 @@ android {
 
     defaultConfig {
         minSdk = 28
-        versionCode = 190
-        versionName = "0.2.91"
+        versionCode = 191
+        versionName = "0.2.92"
         buildConfigField("boolean", "BENCHMARK_LOGGING", (benchmarkLogging ?: false).toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

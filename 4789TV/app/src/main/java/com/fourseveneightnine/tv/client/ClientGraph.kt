@@ -155,7 +155,45 @@ internal class ClientGraph(private val app: Application, private val graph: AppG
 
     val okHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
             .eventListenerFactory(ReceiverDiagnostics.networkEvents("client"))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(24, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Dedicated high-concurrency client for Stremio add-ons, metadata, ratings, and debrid APIs.
+     * Redirects are disabled so credentialed add-on URLs never leak to a redirect target, and its
+     * dispatcher is isolated from Coil poster downloads.
+     */
+    val addonOkHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
+            .eventListenerFactory(ReceiverDiagnostics.networkEvents("addon"))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(24, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    /** Dedicated image-loading client so large poster grids never starve metadata or stream searches. */
+    val imageOkHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            })
+            .eventListenerFactory(ReceiverDiagnostics.networkEvents("image"))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(24, TimeUnit.SECONDS)
@@ -203,7 +241,7 @@ internal class ClientGraph(private val app: Application, private val graph: AppG
         get() = repositoryFor(checkNotNull(unlockedProfileId) { "profile_not_unlocked" })
 
     val imageLoader: ImageLoader by lazy {
-        ImageLoaderFactory.create(app, okHttp, File(app.cacheDir, "coil"))
+        ImageLoaderFactory.create(app, imageOkHttp, File(app.cacheDir, "coil"))
     }
 
     private var detailWarmJob: Job? = null
@@ -617,17 +655,18 @@ internal class ClientGraph(private val app: Application, private val graph: AppG
         if (mutableServices.value?.document?.sameConfiguration(document) == true) return@withLock
         val health = InMemoryAddonHealthStore()
         val benchmark = if (com.fourseveneightnine.tv.BuildConfig.BENCHMARK_LOGGING) ReceiverDiagnostics::recordBenchmark else null
-        val client = StremioClient(okHttp, cacheDir = File(app.cacheDir, "addons"), benchmark = benchmark)
+        val client = StremioClient(addonOkHttp, cacheDir = File(app.cacheDir, "addons"), benchmark = benchmark)
         val registry = AddonRegistry(
             document = document,
             client = client,
             health = health,
             store = PreferenceAddonRegistryStore(graph.presentationPreferences, graph.settingsStore),
         )
+        withContext(Dispatchers.IO) { registry.hydrateCachedManifests() }
         val debrid = DebridResolver(
             torboxKey = document.torboxAPIKey,
             rdKey = document.realDebridAPIKey,
-            okHttp = okHttp,
+            okHttp = addonOkHttp,
             rules = document.playbackRules,
             diagnostics = { row, expected, detail ->
                 ReceiverDiagnostics.record("source.inspect", sourceDiagnosticDetails(row, expected, detail))
@@ -638,10 +677,10 @@ internal class ClientGraph(private val app: Application, private val graph: AppG
             health = health,
             client = client,
             registry = registry,
-            meta = MetaRepository(registry, client, document.tmdbAPIKey, File(app.cacheDir, "meta"), okHttp),
-            ratings = RatingsRepository(document.mdbListAPIKey, okHttp),
+            meta = MetaRepository(registry, client, document.tmdbAPIKey, File(app.cacheDir, "meta"), addonOkHttp),
+            ratings = RatingsRepository(document.mdbListAPIKey, addonOkHttp),
             search = StreamSearch(registry, client, torbox = document.torboxAPIKey?.takeIf(String::isNotBlank)?.let {
-                com.fourseveneightnine.tv.client.data.streams.debrid.TorboxResolver(it, okHttp)
+                com.fourseveneightnine.tv.client.data.streams.debrid.TorboxResolver(it, addonOkHttp)
             }, phoneRows = graph.pairing::sourceRows, diagnostics = { addon, expected, detail ->
                 ReceiverDiagnostics.record("source.search", sourceDiagnosticDetails(null, expected, detail, addon))
             }, validateSource = debrid::verifiedSource,

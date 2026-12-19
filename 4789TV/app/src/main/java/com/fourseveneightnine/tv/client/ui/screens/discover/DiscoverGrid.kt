@@ -141,7 +141,9 @@ internal fun PosterGrid(
     val lastFocused = remember { intArrayOf(-1) }
     val requestedPosters = remember { LinkedHashSet<String>() }
     val initialPosterKeys = remember(items.firstOrNull()?.key) {
-        items.drop(gridState.firstVisibleItemIndex).take(DiscoverPlan.COLUMNS * 2).map { it.key }.toSet()
+        val start = gridState.firstVisibleItemIndex.coerceIn(0, items.size)
+        val end = (start + DiscoverPlan.COLUMNS * 2).coerceAtMost(items.size)
+        items.subList(start, end).map { it.key }.toSet()
     }
     val detailCandidate = remember { mutableStateOf<HomeCard?>(null) }
     LaunchedEffect(Unit) {
@@ -214,6 +216,7 @@ internal fun PosterGrid(
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     if (event.key != Key.DirectionUp && event.key != Key.DirectionDown) rows.cancel()
                     val index = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == focusedKey }?.index
+                        ?: gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index
                         ?: return@onKeyEvent false
                     when (event.key) {
                         Key.DirectionLeft -> {

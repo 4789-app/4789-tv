@@ -583,7 +583,18 @@ internal class DefaultPlayFlow(
         if (request.id.startsWith("saved:")) return PlayResult.Failed("This saved source is no longer available. Sync Library from your iPhone.")
 
         _preparationLabel.value = "Finding sources"
-        val metadata = services.meta.meta(request.type, request.id.substringAfter("::"))
+        if (retrying) services.search.clearCache()
+        val lookupId = request.id.substringAfter("::")
+        val initialMeta = services.meta.peek(request.type, lookupId)
+        val initialIds = StreamIds.candidates(request.type, request.id, initialMeta, request.season, request.episode)
+        // Start add-on stream requests immediately while metadata settles so Play does not sit idle.
+        val metadata = coroutineScope {
+            if (initialIds.isNotEmpty()) launch { services.search.prewarm(request.type, initialIds) }
+            var preview: Meta? = initialMeta
+            withTimeoutOrNull(3_000L) {
+                services.meta.meta(request.type, lookupId) { preview = it }
+            } ?: preview ?: services.meta.peek(request.type, lookupId)
+        }
         if (pendingFavorite == null && unavailableFavorite == null && !retrying) {
             pendingFavorite = client.favoriteSource(request, metadata)
             if (tryBoundFavorite()) return PlayResult.Opened

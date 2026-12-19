@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -33,7 +34,9 @@ import com.fourseveneightnine.tv.client.ui.theme.TvGeom
 import com.fourseveneightnine.tv.client.ui.theme.TvMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Move to a concrete card, including when that row has yet to be composed. */
 internal class GridRowFocus(
@@ -86,10 +89,17 @@ internal class GridRowFocus(
                 state.scrollToItem(target, offset)
             }
             if (request(key)) return@launch
-            repeat(4) {
+            withTimeoutOrNull(450L) {
+                snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
+            }
+            repeat(8) {
                 withFrameNanos { }
                 if (request(key)) return@launch
             }
+            // Fallback: never strand D-pad focus if a large grid dropped frames or rekeyed mid-scroll.
+            val fallback = state.layoutInfo.visibleItemsInfo
+                .firstOrNull { (it.key as? String)?.let(attached::containsKey) == true }?.key as? String
+            if (fallback != null) request(fallback)
         }
         return true
     }

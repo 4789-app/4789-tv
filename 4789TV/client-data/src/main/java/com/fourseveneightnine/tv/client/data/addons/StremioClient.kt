@@ -110,6 +110,13 @@ class StremioClient(
         }
     }
 
+    /** Read a previously persisted manifest from disk without network I/O, for instant cold-start routing. */
+    fun cachedManifest(url: String): AddonManifest? {
+        val route = AddonEndpoint.manifestURL(url) ?: return null
+        val cached = manifestCache?.read(route) ?: return null
+        return parseManifest(cached.body)
+    }
+
     /**
      * The add-on's manifest, cached for 24 h on disk and revalidated with `If-None-Match`.
      *
@@ -504,7 +511,7 @@ class StremioClient(
         fun number(key: String): Long? = metadata.firstNotNullOfOrNull { it.long(key) }?.takeIf { it > 0 }
         fun decimal(key: String): Double? = metadata.firstNotNullOfOrNull { (it[key] as? JsonPrimitive)?.doubleOrNull }
             ?.takeIf { it.isFinite() && it > 0 }
-        fun languages(values: List<String>): List<String> = values.flatMap { it.split(Regex("[,;|/]+")) }
+        fun languages(values: List<String>): List<String> = values.flatMap { it.split(LANGUAGE_DELIMITERS) }
             .mapNotNull { com.fourseveneightnine.tv.client.data.streams.OriginalAudioLanguage.normalize(it) }
             .map { com.fourseveneightnine.tv.client.data.streams.OriginalAudioLanguage.displayName(it) }.distinct().take(32)
         val technical = listOf("videoCodec", "videoCodecs", "codec", "audioCodec", "audioCodecs", "audioChannels",
@@ -542,7 +549,7 @@ class StremioClient(
             bitrateMbps = decimal("bitrateMbps") ?: decimal("videoBitrateMbps") ?: parsedFacts.bitrateMbps,
             releaseGroup = strings("releaseGroup").firstOrNull() ?: parsedFacts.releaseGroup,
             audioChannels = strings("audioChannels").firstOrNull()?.let { value ->
-                if (value.matches(Regex("[0-9]{1,2}"))) "$value channels" else value.takeIf { it.matches(Regex("[0-9]{1,2}\\.[0-9]{1,2}")) }
+                if (value.matches(CHANNELS_INT)) "$value channels" else value.takeIf { it.matches(CHANNELS_LAYOUT) }
             } ?: parsedFacts.audioChannels,
             resolutionText = ((number("videoWidth") ?: number("width"))?.takeIf { it <= 16384 }
                 ?.let { width -> (number("videoHeight") ?: number("height"))?.takeIf { it <= 16384 }?.let { height -> "${width}x$height" } })
@@ -553,15 +560,15 @@ class StremioClient(
             provider = strings("provider").firstOrNull() ?: parsedFacts.provider,
             server = strings("server").firstOrNull() ?: parsedFacts.server,
             frameRate = (decimal("frameRate") ?: decimal("fps"))?.takeIf { it <= 240 },
-            videoHash = strings("videoHash").firstOrNull()?.lowercase(Locale.US)?.takeIf { it.matches(Regex("[a-f0-9]{16}")) },
+            videoHash = strings("videoHash").firstOrNull()?.lowercase(Locale.US)?.takeIf { it.matches(VIDEO_HASH) },
         )
         val releaseName = filename?.takeIf(String::isNotBlank) ?: listOfNotNull(
             entry.string("title")?.lineSequence()?.firstOrNull(),
             entry.string("name"),
             descriptionRelease(entry.string("description")),
         ).filter(String::isNotBlank).maxByOrNull { value ->
-            (if (Regex("(?i)\\b(?:19|20)\\d{2}\\b|\\bs\\d+e\\d+\\b|\\b\\d+x\\d+\\b").containsMatchIn(value)) 2_000 else 0) +
-                (if (Regex("(?i)2160|1080|720|WEB-DL|BluRay").containsMatchIn(value)) 500 else 0) +
+            (if (RELEASE_YEAR_OR_EPISODE.containsMatchIn(value)) 2_000 else 0) +
+                (if (RELEASE_QUALITY_OR_SOURCE.containsMatchIn(value)) 500 else 0) +
                 value.length.coerceAtMost(1_000)
         }.orEmpty()
 
@@ -597,12 +604,8 @@ class StremioClient(
     private fun descriptionRelease(description: String?): String? {
         var text = description?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim() ?: return null
         if (text.contains("://")) return null
-        val prefix = Regex(
-            "^\\[(?:PixelDrain|FSL(?:v\\d+)?|4KHDHub|HdHub|[^\\]]*\\d+(?:[.,]\\d+)?\\s*(?:GiB|GB|MiB|MB)[^\\]]*)]\\s*",
-            RegexOption.IGNORE_CASE,
-        )
         while (true) {
-            val wrapper = prefix.find(text)?.value ?: break
+            val wrapper = DESCRIPTION_PREFIX.find(text)?.value ?: break
             text = text.removePrefix(wrapper).trimStart()
         }
         for (symbol in listOf("🎟️", "🍿", "🎬", "📺")) text = text.removePrefix(symbol).trimStart()
@@ -621,8 +624,8 @@ class StremioClient(
 
     private fun runtimeMinutes(raw: String?): Int? {
         val text = raw?.lowercase(Locale.ROOT) ?: return null
-        val hours = Regex("""([0-9]+)\s*h""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val minutes = Regex("""([0-9]+)\s*min""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val hours = RUNTIME_HOURS.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val minutes = RUNTIME_MINUTES.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (hours != null || minutes != null) return (hours ?: 0) * 60 + (minutes ?: 0)
         return text.filter(Char::isDigit).toIntOrNull()?.takeIf { it in 1..1_000 }
     }
@@ -675,5 +678,17 @@ class StremioClient(
         private val DEBRID_SERVICES = setOf("real-debrid", "realdebrid", "real debrid", "torbox", "alldebrid", "premiumize", "debrid-link")
         private val MAGNET_HASH = Regex("""[?&]xt=urn:btih:([a-z0-9]+)(?:&|$)""", RegexOption.IGNORE_CASE)
         private val INFO_HASH = Regex("""[a-f0-9]{40}|[a-z2-7]{32}""")
+        private val LANGUAGE_DELIMITERS = Regex("[,;|/]+")
+        private val CHANNELS_INT = Regex("[0-9]{1,2}")
+        private val CHANNELS_LAYOUT = Regex("[0-9]{1,2}\\.[0-9]{1,2}")
+        private val VIDEO_HASH = Regex("[a-f0-9]{16}")
+        private val RELEASE_YEAR_OR_EPISODE = Regex("(?i)\\b(?:19|20)\\d{2}\\b|\\bs\\d+e\\d+\\b|\\b\\d+x\\d+\\b")
+        private val RELEASE_QUALITY_OR_SOURCE = Regex("(?i)2160|1080|720|WEB-DL|BluRay")
+        private val DESCRIPTION_PREFIX = Regex(
+            "^\\[(?:PixelDrain|FSL(?:v\\d+)?|4KHDHub|HdHub|[^\\]]*\\d+(?:[.,]\\d+)?\\s*(?:GiB|GB|MiB|MB)[^\\]]*)]\\s*",
+            RegexOption.IGNORE_CASE,
+        )
+        private val RUNTIME_HOURS = Regex("""([0-9]+)\s*h""")
+        private val RUNTIME_MINUTES = Regex("""([0-9]+)\s*min""")
     }
 }

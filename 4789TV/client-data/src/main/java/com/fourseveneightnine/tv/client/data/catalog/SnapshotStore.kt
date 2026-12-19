@@ -140,18 +140,27 @@ public class SnapshotStore(
      * Call this before the first [refresh]; [refresh] also calls it once if nothing is on screen.
      */
     public suspend fun hydrate(): Unit = withContext(ioDispatcher) {
-        for (source in SnapshotSource.entries) {
-            coroutineContext.ensureActive()
-            val head = runCatching { disk.readHead(source) }.getOrNull()
-            if (head != null && head.shelves.isNotEmpty()) {
-                promotedGeneration[source] = head.generation
-                publish(source, head, SnapshotState.READY)
-            }
-            val full = runCatching { disk.readFull(source) }.getOrNull()
-            if (full != null) {
-                promotedGeneration[source] = full.generation
-                publish(source, full, SnapshotState.READY)
-            }
+        coroutineScope {
+            SnapshotSource.entries.map { source ->
+                async {
+                    coroutineContext.ensureActive()
+                    val head = runCatching { disk.readHead(source) }.getOrNull()
+                    if (head != null && head.shelves.isNotEmpty()) {
+                        promotedGeneration[source] = head.generation
+                        publish(source, head, SnapshotState.READY)
+                    }
+                }
+            }.awaitAll()
+            SnapshotSource.entries.map { source ->
+                async {
+                    coroutineContext.ensureActive()
+                    val full = runCatching { disk.readFull(source) }.getOrNull()
+                    if (full != null) {
+                        promotedGeneration[source] = full.generation
+                        publish(source, full, SnapshotState.READY)
+                    }
+                }
+            }.awaitAll()
         }
         hydrated = true
     }

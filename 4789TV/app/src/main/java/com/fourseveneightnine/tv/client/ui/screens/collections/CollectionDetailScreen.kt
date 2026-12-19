@@ -1050,6 +1050,7 @@ private fun PosterGrid(
                 if (movingId != null || event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 if (event.key != Key.DirectionUp && event.key != Key.DirectionDown) rows.cancel()
                 val index = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == lastFocusedKey }?.index
+                    ?: state.layoutInfo.visibleItemsInfo.firstOrNull()?.index
                     ?: return@onKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> index % CollectionGrid.COLUMNS == 0 && filterFocus.requestFocus()

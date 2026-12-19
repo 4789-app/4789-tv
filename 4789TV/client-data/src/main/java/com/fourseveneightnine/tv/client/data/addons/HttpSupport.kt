@@ -44,24 +44,25 @@ class HttpDiskCache(
 
     data class Entry(val body: String, val etag: String?, val storedAtMillis: Long)
 
-    fun read(url: String): Entry? = synchronized(diskLock) {
-        runCatching {
-            val file = fileFor(url)
-            if (!file.isFile) return@runCatching null
-            val text = file.readText()
-            val firstBreak = text.indexOf('\n')
-            val secondBreak = text.indexOf('\n', firstBreak + 1)
-            if (firstBreak < 0 || secondBreak < 0) return@runCatching null
-            val entry = Entry(
-                body = text.substring(secondBreak + 1),
-                etag = text.substring(0, firstBreak).takeIf(String::isNotEmpty),
-                storedAtMillis = text.substring(firstBreak + 1, secondBreak).toLongOrNull() ?: 0L,
-            )
-            // LRU recency is separate from the fetch age used by the 24-hour TTL.
-            runCatching { file.setLastModified(System.currentTimeMillis()) }
-            entry
-        }.getOrNull()
-    }
+    fun read(url: String): Entry? = runCatching {
+        val file = fileFor(url)
+        if (!file.isFile) return@runCatching null
+        val text = file.readText()
+        val firstBreak = text.indexOf('\n')
+        val secondBreak = text.indexOf('\n', firstBreak + 1)
+        if (firstBreak < 0 || secondBreak < 0) return@runCatching null
+        val entry = Entry(
+            body = text.substring(secondBreak + 1),
+            etag = text.substring(0, firstBreak).takeIf(String::isNotEmpty),
+            storedAtMillis = text.substring(firstBreak + 1, secondBreak).toLongOrNull() ?: 0L,
+        )
+        // LRU recency is separate from the fetch age used by the 24-hour TTL.
+        val now = System.currentTimeMillis()
+        if (now - file.lastModified() > LRU_TOUCH_INTERVAL_MILLIS) {
+            runCatching { file.setLastModified(now) }
+        }
+        entry
+    }.getOrNull()
 
     fun write(url: String, body: String, etag: String?, storedAtMillis: Long) {
         synchronized(diskLock) {
@@ -129,6 +130,7 @@ class HttpDiskCache(
         val diskLock = Any()
         val CACHE_FILE_NAME = Regex("[0-9a-f]{64}")
         val STAGING_FILE_NAME = Regex("[0-9a-f]{64}\\.tmp")
+        const val LRU_TOUCH_INTERVAL_MILLIS = 60 * 60 * 1_000L
     }
 }
 

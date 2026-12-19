@@ -77,6 +77,27 @@ class AddonRegistry(
     val catalogRefreshes: StateFlow<Long> = catalogRevision.asStateFlow()
 
     /**
+     * Hydrate previously cached manifests from disk so cold-start stream and metadata lookups
+     * know each add-on's real declared resources immediately instead of hitting every add-on.
+     */
+    fun hydrateCachedManifests() {
+        val current = state.value
+        val hydrated = current.map { addon ->
+            if (addon.manifest != null || !addon.enabled) addon
+            else client.cachedManifest(addon.manifestURL)?.let { addon.copy(manifest = it) } ?: addon
+        }
+        if (hydrated != current) {
+            state.update { list ->
+                val byKey = hydrated.associateBy(Addon::key)
+                list.map { latest ->
+                    if (latest.manifest != null) latest
+                    else byKey[latest.key]?.manifest?.let { latest.copy(manifest = it) } ?: latest
+                }
+            }
+        }
+    }
+
+    /**
      * Fetch manifests concurrently and publish each result as it arrives.
      *
      * One slow or failing add-on does not delay catalogs from providers that have answered.

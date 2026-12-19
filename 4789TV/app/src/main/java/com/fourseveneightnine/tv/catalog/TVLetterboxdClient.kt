@@ -82,7 +82,7 @@ internal data class TVLetterboxdFilmDetails(
 internal class TVLetterboxdClient(http: OkHttpClient) {
     private val http = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val gate = Mutex()
-    private val details = android.util.LruCache<String, TVLetterboxdFilmDetails>(1024)
+    private val details = android.util.LruCache<String, TVLetterboxdFilmDetails>(8192)
     private var lastRequest = -1_000L
 
     suspend fun likedLists(username: String, page: Int): TVLetterboxdPage<TVLetterboxdList> {

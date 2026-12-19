@@ -4,6 +4,24 @@ Each release uses the same sections: New, Improved, Fixed, Update instructions, 
 Verification and Downloads. This page describes user-visible changes. Source and build details
 are linked from each release.
 
+## 0.2.92
+
+December 18, 2026 · build 191
+
+Major runtime performance, startup reliability, caching, and large-collection navigation improvements across the TV client.
+
+### Improved
+
+- **Faster cold startup & reliable sources:** Cached add-on manifests now hydrate from local storage before the first search or metadata lookup, and public/private catalog snapshots hydrate in parallel.
+- **Dedicated network lanes:** Image downloads (Coil) now use an isolated HTTP dispatcher so large poster grids never starve metadata, ratings, or stream searches.
+- **Faster Play & Sources:** Stream add-ons start answering immediately in parallel with metadata, pressing Play reuses already-warmed stream responses instead of starting from scratch, per-row regex parsing is precompiled, DMM link checks run with higher concurrency, and rapid arrivals coalesce cleanly.
+- **Faster Detail ratings & smoother scrolling:** MDBList ratings launch in parallel as soon as an IMDb ID is known, and `HomeCard` is marked `@Immutable` to prevent unnecessary Compose recompositions.
+
+### Fixed
+
+- **Large (5,000+ poster) Letterboxd collections & D-pad focus:** Watchlist/Favorites queries now read only system collections instead of scanning every `collection_item` row; background filter enrichment is bounded; Letterboxd detail cache expanded to 8,192 entries; and `GridRowFocus` waits for layout attachment with automatic fallback focus recovery so remote navigation never gets stranded.
+- **Redirect safety on credentialed add-on requests:** Dedicated add-on HTTP traffic disables HTTP/HTTPS redirects so private add-on URLs never leak credentials.
+
 ## 0.2.91
 
 November 22, 2026 · build 190

@@ -6,7 +6,9 @@ import com.fourseveneightnine.tv.client.data.addons.AddonRegistry
 import com.fourseveneightnine.tv.client.data.addons.HttpStatusException
 import com.fourseveneightnine.tv.client.data.addons.StremioClient
 import com.fourseveneightnine.tv.client.data.addons.healthLabel
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,56 @@ class StreamSearch(
     private val validateSource: (suspend (StreamRow, StreamExpectation?) -> StreamRow?)? = null,
     private val benchmark: ((String, String) -> Unit)? = null,
 ) {
+    private data class CachedAddonRows(val rows: List<StreamRow>, val fetchedAtMillis: Long)
+    private val addonCache = ConcurrentHashMap<String, CachedAddonRows>()
+    private val inFlightAddonCalls = ConcurrentHashMap<String, CompletableDeferred<List<StreamRow>>>()
+
+    /** Fire add-on stream requests early so Detail/PlayFlow can join them instead of waiting on metadata first. */
+    suspend fun prewarm(type: String, ids: List<String>) {
+        if (ids.isEmpty()) return
+        val requests = registry.streamAddons().mapNotNull { addon ->
+            val declared = addon.manifest?.streamResources.orEmpty()
+            val route = ids.distinct().firstOrNull { id ->
+                AddonEndpoint.streamURL(addon.manifestURL, type, id) != null &&
+                    (declared.isEmpty() || declared.any { it.accepts(type, id) })
+            }
+            route?.let { addon to it }
+        }
+        coroutineScope {
+            requests.forEach { (addon, id) ->
+                launch { runCatching { withTimeoutOrNull(perAddonTimeoutMillis) { cachedAddonStreams(addon, type, id) } } }
+            }
+        }
+    }
+
+    fun clearCache() {
+        addonCache.clear()
+    }
+
+    private suspend fun cachedAddonStreams(addon: Addon, type: String, id: String): List<StreamRow> {
+        val key = "${addon.key}|$type|$id"
+        val now = System.currentTimeMillis()
+        addonCache[key]?.takeIf { now - it.fetchedAtMillis in 0 until ADDON_CACHE_TTL_MILLIS }?.let { return it.rows }
+        inFlightAddonCalls[key]?.let { existing ->
+            return try { existing.await() } catch (cancelled: CancellationException) { throw cancelled }
+        }
+        val deferred = CompletableDeferred<List<StreamRow>>()
+        inFlightAddonCalls.putIfAbsent(key, deferred)?.let { existing ->
+            return try { existing.await() } catch (cancelled: CancellationException) { throw cancelled }
+        }
+        return try {
+            val rows = client.streams(addon, type, id)
+            if (addonCache.size >= ADDON_CACHE_MAX_ENTRIES) addonCache.clear()
+            addonCache[key] = CachedAddonRows(rows, System.currentTimeMillis())
+            deferred.complete(rows)
+            rows
+        } catch (failure: Throwable) {
+            deferred.completeExceptionally(failure)
+            throw failure
+        } finally {
+            inFlightAddonCalls.remove(key, deferred)
+        }
+    }
 
     fun search(
         type: String,
@@ -120,7 +172,7 @@ class StreamSearch(
         val latest = MutableStateFlow<StreamSearchState?>(null)
         val decisions = MutableStateFlow<Map<String, StreamRow?>>(emptyMap())
         val queued = mutableSetOf<String>()
-        val gate = Semaphore(2)
+        val gate = Semaphore(6)
         fun key(row: StreamRow) = row.playbackKey() + "|" + (row.filename ?: row.releaseName)
         launch {
             upstream.collect { state ->
@@ -288,7 +340,7 @@ class StreamSearch(
                 try {
                     val requestedAt = if (benchmark == null) 0L else System.nanoTime()
                     val rows = try {
-                        client.streams(addon, type, id)
+                        cachedAddonStreams(addon, type, id)
                     } finally {
                         if (benchmark != null) requestNs += System.nanoTime() - requestedAt
                     }
@@ -399,5 +451,7 @@ class StreamSearch(
         /** A slow provider gets time to answer without holding back faster providers. */
         const val PER_ADDON_TIMEOUT_MILLIS: Long = 20_000L
         const val SET_DEADLINE_MILLIS: Long = 25_000L
+        private const val ADDON_CACHE_TTL_MILLIS: Long = 90_000L
+        private const val ADDON_CACHE_MAX_ENTRIES: Int = 128
     }
 }

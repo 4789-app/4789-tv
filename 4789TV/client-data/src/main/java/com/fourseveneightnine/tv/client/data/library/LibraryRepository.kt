@@ -369,9 +369,9 @@ public class LibraryRepository(
         }.distinctUntilChanged()
 
     /** TV-local saved lists for Home poster rows and Discover catalogs. */
-    public fun savedCollections(): Flow<List<CollectionDetail>> =
-        combine(collectionDao.observeCollections(), collectionDao.observeAllItems()) { collections, items ->
-            val refs = listOf(SystemCollections.FAVORITES_REF, SystemCollections.WATCHLIST_REF)
+    public fun savedCollections(): Flow<List<CollectionDetail>> {
+        val refs = listOf(SystemCollections.FAVORITES_REF, SystemCollections.WATCHLIST_REF)
+        return combine(collectionDao.observeCollections(), collectionDao.observeItemsForSystemRefs(refs)) { collections, items ->
             val byCollection = items.groupBy(CollectionItemEntity::collectionId)
             collections.filter { it.sourceRef in refs && CollectionKind.fromWire(it.kind) == CollectionKind.SYSTEM }
                 .sortedBy { refs.indexOf(it.sourceRef) }
@@ -381,6 +381,7 @@ public class LibraryRepository(
                         byCollection[row.id].orEmpty().sortedBy(CollectionItemEntity::sortIndex).map(::asCollectionItem))
                 }
         }.distinctUntilChanged()
+    }
 
     /** Which folders already hold this title. Drives the "Add to collection" checklist. */
     public fun collectionsContaining(canonicalId: String): Flow<Set<Long>> =

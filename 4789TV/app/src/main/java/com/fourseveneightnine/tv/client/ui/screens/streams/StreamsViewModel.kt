@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
@@ -234,13 +235,20 @@ internal class StreamsViewModel(
                 }
                 val localFile = id.startsWith("saved-torbox:")
                 val metadataID = saved?.imdbId ?: saved?.tmdbId?.let { "tmdb:$it" } ?: id.substringAfter("::")
+                if (retrying) services.search.clearCache()
                 if (retrying && services.meta.peek(type, metadataID)?.hasInlineStreams == true) {
                     services.meta.invalidate(type, metadataID)
                 }
-                var preview: Meta? = null
-                val meta = if (localFile) null else withTimeoutOrNull(4_000L) {
-                    services.meta.meta(type, metadataID) { preview = it }
-                } ?: preview ?: services.meta.peek(type, metadataID)
+                val initialPeek = if (localFile) null else services.meta.peek(type, metadataID)
+                val initialIds = if (localFile || saved != null) emptyList()
+                    else StreamIds.candidates(type, id, initialPeek, season, episode)
+                var preview: Meta? = initialPeek
+                val meta = if (localFile) null else kotlinx.coroutines.coroutineScope {
+                    if (initialIds.isNotEmpty()) launch { services.search.prewarm(type, initialIds) }
+                    withTimeoutOrNull(3_000L) {
+                        services.meta.meta(type, metadataID) { preview = it }
+                    } ?: preview ?: services.meta.peek(type, metadataID)
+                }
                 val exact = if (localFile) listOfNotNull(savedTorboxFile(id, "Exact saved file"))
                     else if (saved != null && type == "series" && season != null && episode != null &&
                         id.startsWith("saved:")) saved.episodeFiles(services.debrid, allCopies = true)
@@ -285,7 +293,7 @@ internal class StreamsViewModel(
                             done = incoming.done && !native.pending,
                         )
                     }
-                    .flowOn(Dispatchers.Default).collect { incoming ->
+                    .flowOn(Dispatchers.Default).conflate().collect { incoming ->
                     // Exact saved files bypass StreamSearch, so apply the same hard boundary here.
                     val failedDmm = incoming.rows.filter { it.requiresDmmValidation && services.debrid.isUnavailable(it, season, episode) }
                         .map { it.id }.toSet()
